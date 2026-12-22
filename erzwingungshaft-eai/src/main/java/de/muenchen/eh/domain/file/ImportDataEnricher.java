@@ -1,5 +1,6 @@
 package de.muenchen.eh.domain.file;
 
+import de.muenchen.eh.infrastructure.common.ExchangeResult;
 import lombok.RequiredArgsConstructor;
 import org.apache.camel.Exchange;
 import org.apache.camel.Processor;
@@ -25,6 +26,7 @@ public class ImportDataEnricher implements Processor {
 
         importContentWrapper.setClaimRawData(exchange.getMessage().getBody(String.class));
         Exchange unmarshalledData = unmarshallClaimImportData(exchange);
+        ExchangeResult.throwIfFailed(unmarshalledData, "Metadata unmarshalling stopped before completion");
         importContentWrapper.setImportClaimIdentifierData(unmarshalledData.getMessage().getBody(ImportClaimIdentifierData.class));
         importContentWrapper.getImportClaimIdentifierData()
                 .setPrintDate(DateExtractor.extractDate(exchange.getMessage().getHeader(AWS2S3Constants.KEY, String.class)));

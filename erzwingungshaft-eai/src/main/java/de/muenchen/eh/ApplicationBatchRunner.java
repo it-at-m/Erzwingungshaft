@@ -1,14 +1,11 @@
 package de.muenchen.eh;
 
-import de.muenchen.eh.domain.claim.ClaimRouteBuilder;
 import de.muenchen.eh.infrastructure.integration.xta.XtaRouteBuilder;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.camel.CamelContext;
 import org.apache.camel.builder.RouteBuilder;
-import org.apache.camel.impl.engine.DefaultInflightRepository;
 import org.apache.camel.model.RouteDefinition;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationContext;
@@ -23,17 +20,17 @@ public class ApplicationBatchRunner implements CommandLineRunner {
     private final ApplicationContext springContext;
     private final CamelContext camelContext;
     private final ConfigurableApplicationContext appContext;
-    private final boolean claimEhProcessEnabled;
+    private final BatchCoordinator batchCoordinator;
 
     public ApplicationBatchRunner(
             ApplicationContext springContext,
             CamelContext camelContext,
             ConfigurableApplicationContext appContext,
-            @Value("${batch.claim-eh-process.enabled:false}") boolean claimEhProcessEnabled) {
+            BatchCoordinator batchCoordinator) {
         this.springContext = springContext;
         this.camelContext = camelContext;
         this.appContext = appContext;
-        this.claimEhProcessEnabled = claimEhProcessEnabled;
+        this.batchCoordinator = batchCoordinator;
     }
 
     @Override
@@ -58,15 +55,19 @@ public class ApplicationBatchRunner implements CommandLineRunner {
         try {
             camelContext.start();
 
-            if (claimEhProcessEnabled) {
-                log.info("Triggering claim-eh-process route directly ...");
-                camelContext.createProducerTemplate().sendBody(ClaimRouteBuilder.PROCESS_CLAIMS, null);
-                log.info("claim-eh-process route triggered.");
+            log.info("CamelContext started. Processing input snapshots ...");
+            int failedPdfs = 0;
+            Exception batchFailure = null;
+            try {
+                failedPdfs = batchCoordinator.run();
+                log.info("... input snapshots and claim processing are done.");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+            } catch (Exception e) {
+                batchFailure = e;
+                log.error("Batch processing failed; the XTA status update will still run", e);
             }
-
-            log.info("CamelContext started. Looking for files to import ...");
-            waitUntilIdle();
-            log.info("... all imported files are done.");
 
             log.info("START XTA message status update: " +
                     "Give xta/gmm time to send messages, wait arbitrarily for 20 seconds. " +
@@ -75,6 +76,12 @@ public class ApplicationBatchRunner implements CommandLineRunner {
             Thread.sleep(20000);
             camelContext.createProducerTemplate().sendBody(XtaRouteBuilder.BEPBO_REFRESH_MESSAGE_STATUS, null);
             log.info("... END XTA message status update.");
+            if (batchFailure != null) {
+                throw batchFailure;
+            }
+            if (failedPdfs > 0) {
+                throw new IllegalStateException(failedPdfs + " PDF objects could not be processed");
+            }
 
         } finally {
             try {
@@ -83,26 +90,6 @@ public class ApplicationBatchRunner implements CommandLineRunner {
                 log.info("Application terminates.");
                 appContext.close();
             }
-        }
-    }
-
-    private void waitUntilIdle() throws InterruptedException {
-        DefaultInflightRepository inflight = (DefaultInflightRepository) camelContext.getInflightRepository();
-
-        int idleCount = 0;
-        while (true) {
-            int inflightCount = inflight.size();
-            log.info("Waiting for inflights {} ...", inflightCount);
-            if (inflightCount == 0) {
-                idleCount++;
-            } else {
-                idleCount = 0;
-                log.info("Reset idle count {}", idleCount);
-            }
-
-            if (idleCount > 5) break;
-            log.info("Idle count {}", idleCount);
-            Thread.sleep(3000);
         }
     }
 

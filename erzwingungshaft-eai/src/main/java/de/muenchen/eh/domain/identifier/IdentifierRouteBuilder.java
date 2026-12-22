@@ -14,6 +14,10 @@ public class IdentifierRouteBuilder extends RouteBuilder {
     @Value("${xjustiz.interface.file.line-break}")
     protected String lineBreak;
 
+    @Value("${batch.enabled:true}")
+    protected boolean batchEnabled;
+
+    public static final String IMPORT_IDENTIFIERS = "direct:batchImportIdentifiers";
     public static final String PSCD_IDENTIFIER_CONTENT_UNMARSHALL = "direct:pscdIdentifierContentUnmarshall";
     public static final String PSCD_OUTPUT_MARSHALL = "direct:pscdOutputMarshall";
     public static final String IDENTIFIER_FINE = "direct:identifierFine";
@@ -28,7 +32,7 @@ public class IdentifierRouteBuilder extends RouteBuilder {
                 .log(LoggingLevel.ERROR, "${exception}")
                 .bean("logServiceIdentifier", "logError");
 
-        from("{{xjustiz.interface.file.identifier-input}}").routeId("efile-identifier")
+        from(batchEnabled ? IMPORT_IDENTIFIERS : "{{xjustiz.interface.file.identifier-input}}").routeId("efile-identifier")
                 .convertBodyTo(String.class, StandardCharsets.ISO_8859_1.name())
                 .split(body().tokenize(lineBreak)).aggregationStrategy(new GroupedBodyAggregationStrategy())
                     .process("importPscdDataEnricher")

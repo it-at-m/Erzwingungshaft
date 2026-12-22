@@ -1,5 +1,6 @@
 package de.muenchen.eh.domain.file;
 
+import de.muenchen.eh.infrastructure.common.ExchangeResult;
 import lombok.RequiredArgsConstructor;
 import org.apache.camel.Exchange;
 import org.apache.camel.Processor;
@@ -25,7 +26,7 @@ public class ClaimMetadataFile implements Processor {
                 .concat(importContentWrapper.getImportClaimIdentifierData().getFileName());
         Exchange marshalContent = ExchangeBuilder.anExchange(exchange.getContext()).withBody(importContentWrapper.getClaimRawData())
                 .withHeader(AWS2S3Constants.KEY, fileName).build();
-        s3Producer.send(marshalContent);
+        ExchangeResult.throwIfFailed(s3Producer.send(marshalContent), "Metadata S3 upload stopped before completion");
 
     }
 }

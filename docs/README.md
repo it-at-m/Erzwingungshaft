@@ -73,6 +73,22 @@ In den Dateinamen der Metadaten und der PDFs ist das _Tagesdatum_ ihrer Erstellu
 Antragsfälle mit unterschiedlichem Datum und gleicher GeschäftspartnerId und Kassenzeichen werden von der EAI als unterschiedliche Antragsfälle betrachtet.
 
 Die EAI wird als "Batch Job" gestartet und beendet sich nach der Verarbeitung aller vorgefundenen Antragsfälle wieder.
+Bei `batch.enabled=true` verarbeitet der Batch Identifier-Dateien und Antragsdaten in zwei fachlich unabhängigen
+Teilabläufen. Sie laufen derzeit nacheinander; ein Fehler im Identifier-Teilablauf verhindert nicht den Import der
+Metadaten und PDFs. Die Identifier-Ausgabe wird extern verarbeitet; die zugehörigen PDFs stehen erst in einem späteren
+Batch-Lauf zur Verfügung. Der Batch wartet auf beide Teilabläufe und meldet ihre Fehler anschließend gemeinsam.
+Im Antragsdaten-Teilablauf werden zunächst alle Metadatendateien verarbeitet. Anschließend liest er alle Seiten der
+PDF-Objektliste und wartet auf die Verarbeitung jedes vorgefundenen PDFs.
+Erst danach wird die Antragsbearbeitung angestoßen. Ein PDF-Import ist auch ohne neue Metadatendatei möglich.
+Eine Metadatendatei mit technischem Fehler verhindert den PDF-Import in diesem Lauf. Fehlerhafte PDFs werden protokolliert;
+die zugehörigen Fälle werden für diesen Lauf von der Antragsbearbeitung ausgeschlossen. Die übrigen vollständigen Anträge
+werden trotzdem verarbeitet. Ist ein fehlerhaftes PDF keinem Fall zuordenbar, wird die Antragsbearbeitung vorsorglich
+ausgesetzt. Ein technischer PDF-Fehler lässt den Batch fehlschlagen.
+S3-Eingänge im selben Bucket müssen anhand geeigneter Präfixe eindeutig unterscheidbar sein. Während eines Batch-Laufs
+werden die Eingabedateien nicht durch andere Prozesse verändert oder parallel durch einen weiteren Batch verarbeitet.
+Im Batch-Modus wird die Antragsbearbeitung auch ohne neue PDFs nach dem Import gestartet; die frühere Einstellung
+`batch.claim-eh-process.enabled` ist dafür nicht mehr erforderlich. `batch.pdf-consume-completion-timeout` gilt nur noch
+für den Polling-Betrieb mit `batch.enabled=false`.
 Die Synchronisierung der Antragsfall Komponenten für eine erfolgreiche Antragsfallverarbeitung kann auf zwei Wegen erreicht werden.
 - Der EAI "Batch Job" wird erst gestart, wenn Metadaten und PDFs mit gleichem Datum vorliegen.
 - Wird die EAI zu einem Zeitpunkt gestartet zu dem erst die Metadaten erstellt wurden, werden diese durch die EAI eingelesen. Stehen PDFs mit einem gleichen Datum erst bei einem folgenden EAI Start zur Verfügung, synchronisiert die EAI diese Komponenten automatisch. Die Antragsfälle können erfolgreich dem Schritt 2 übergeben werden.
@@ -315,17 +331,7 @@ bebpo:
 ````
 batch:
   enabled: false
-  # If true, the route for direct claim processing
-  # is triggered by ApplicationBatchRunner immediately
-  # after the CamelContext starts. Default: false.
-  claim-eh-process:
-    enabled: false
-  # When PDFs are imported, the `aggregation.completionTimeout` is activated; 
-  # this controls the trigger for starting the next route. 
-  # Claim processing begins by reading database entries. 
-  # By appropriately configuring AWS S3 maxMessagesPerPoll (https://camel.apache.org/components/4.22.x/aws2-s3-component.html) 
-  # and increasing the `pdf-consume-completion-timeout`, a higher number of claims
-  # processed per batch can be achieved in the claim processing route.
+  # Only used by the polling routes when batch.enabled is false.
   pdf-consume-completion-timeout: 2000
 
 proxy:

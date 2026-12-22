@@ -1,7 +1,6 @@
 batch:
   enabled: true
-  claim-eh-process:
-    enabled: false
+  # Only used by the polling routes when batch.enabled is false.
   pdf-consume-completion-timeout: 2000
 
 spring:

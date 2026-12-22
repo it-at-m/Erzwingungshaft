@@ -14,6 +14,7 @@ import jakarta.transaction.Transactional;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
+import org.apache.camel.Exchange;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -22,10 +23,32 @@ import org.springframework.stereotype.Service;
 @Log4j2
 public class ClaimService {
 
+    /** Exchange property containing import directories excluded from the current batch run. */
+    public static final String EXCLUDED_IMPORT_DIRECTORIES = "batchExcludedImportDirectories";
+
     @PersistenceContext
     private EntityManager entityManager;
 
-    public List<ClaimImport> claimsForProcessing() {
+    /**
+     * Selects complete, unprocessed imports for claim processing. The batch coordinator passes
+     * {@link #EXCLUDED_IMPORT_DIRECTORIES} as a list of import directories derived from failed PDF
+     * keys. When the list is present and nonempty, matching {@code outputDirectory} values are
+     * excluded from this query; an absent or empty list adds no exclusion. The property applies
+     * only to this exchange and does not persist a case status.
+     *
+     * <p>
+     * The filter was introduced in commit {@code 1ff25c25b69bc7efbfa52cd804ddd56c9cf6e4a8}.
+     * Reverting that entire commit would also undo the batch coordination; remove the filter
+     * selectively if only this check is to be lifted: remove the {@code excluded} property read
+     * together with its {@code @SuppressWarnings} annotation, and replace the following
+     * {@code if/else} block with {@code query.where(completeAndUnprocessed)}. Keep the property
+     * constant while it is still referenced by the batch coordinator.
+     * </p>
+     *
+     * @param exchange exchange carrying the optional list of excluded import directories
+     * @return complete, unprocessed imports not excluded by the list
+     */
+    public List<ClaimImport> claimsForProcessing(Exchange exchange) {
 
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
         CriteriaQuery<ClaimImport> query = cb.createQuery(ClaimImport.class);
@@ -33,10 +56,17 @@ public class ClaimService {
 
         Join<ClaimImport, Claim> claimImportClaimJoin = claimImportRoot.join("claim", JoinType.LEFT);
 
-        query.where(cb.and(cb.equal(claimImportRoot.get("isDataImport"), true),
+        var completeAndUnprocessed = cb.and(cb.equal(claimImportRoot.get("isDataImport"), true),
                 cb.equal(claimImportRoot.get("isAntragImport"), true),
                 cb.equal(claimImportRoot.get("isBescheidImport"), true),
-                cb.isNull(claimImportClaimJoin)));
+                cb.isNull(claimImportClaimJoin));
+        @SuppressWarnings("unchecked")
+        List<String> excluded = exchange.getProperty(EXCLUDED_IMPORT_DIRECTORIES, List.class);
+        if (excluded != null && !excluded.isEmpty()) {
+            query.where(completeAndUnprocessed, cb.not(claimImportRoot.get("outputDirectory").in(excluded)));
+        } else {
+            query.where(completeAndUnprocessed);
+        }
         List<ClaimImport> claimImports = entityManager.createQuery(query).getResultList();
         log.info("Claims found for processing : {}", claimImports.size());
         return claimImports;
